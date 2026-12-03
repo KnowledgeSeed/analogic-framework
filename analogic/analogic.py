@@ -75,7 +75,7 @@ class Analogic(Flask):
         self.long_running_tasks = {}
 
     def create_new_app(self, name, main_page, model_api_url='', cam_namespace='', connected_seeder_url='',
-                       connected_seeder_application_version=''):
+                       connected_seeder_application_version='', authentication_mode=None):
         if name in self.analogic_applications:
             raise Exception('Application already exists')
 
@@ -102,7 +102,11 @@ class Analogic(Flask):
         self.replace_str_in_file(os.path.join(target, 'app.json'), '$camNamespace', cam_namespace)
         self.replace_str_in_file(os.path.join(target, 'app.json'), '$connectedSeederUrl', connected_seeder_url)
         self.replace_str_in_file(os.path.join(target, 'app.json'), '$connectedSeederApplicationVersion', connected_seeder_application_version)
-        authentication_mode = 'NoLogin' if model_api_url == '' else 'LoginBasic' if cam_namespace == '' else 'LoginCam'
+        if not authentication_mode:
+            authentication_mode = 'NoLogin' if model_api_url == '' else 'LoginBasic' if cam_namespace == '' else 'LoginCam'
+        elif authentication_mode not in self.authentication_providers:
+            shutil.rmtree(target, ignore_errors=True)
+            raise Exception(f"Unknown authentication mode '{authentication_mode}'")
         self.replace_str_in_file(os.path.join(target, 'app.json'), '$authenticationMode', authentication_mode)
         self.replace_str_in_file(os.path.join(target, 'static', 'assets', 'js', 'configs', 'widget-config.js'),
                                  '$projectId', name)
@@ -461,6 +465,17 @@ def create_app(instance_path, start_scheduler=True, initialize_auth_providers=Tr
     def inject_current_app():
         return {'current_app': current_app}
 
+    def inject_csrf_token():
+        def analogic_csrf_token():
+            from analogic.bundles import csrf_token
+            try:
+                return csrf_token(current_app.get_authentication_provider().session_handler)
+            except Exception:
+                return ''
+        return {'analogic_csrf_token': analogic_csrf_token}
+
+    app.context_processor(inject_csrf_token)
+
     def inject_page_meta_data_info():
         return dict(page_meta_data_info=getattr(g, 'page_meta_data_info', []))
 
@@ -532,9 +547,23 @@ def _register_extension_assets(app, extension_dir):
         os.path.basename(asset_path)
         for asset_path in asset_paths
         if os.path.splitext(asset_path)[1].lower() in EXTENSION_AUTO_ASSET_EXTENSIONS
+        and not _is_service_worker_script(asset_path)
     ]
     css_rewrite_asset_names = _get_extension_css_rewrite_asset_names(extension_assets)
     app.register_extension_assets(extension_assets, auto_include_asset_names, css_rewrite_asset_names)
+
+
+def _is_service_worker_script(asset_path):
+    """A service worker script (service_worker.js, service-worker.js, sw.js, app-sw.js) runs only in the worker the
+    extension registers from its own endpoint. Included in a page, its self.addEventListener('message') listens to the
+    window instead, and a handler written for the worker's object messages throws on any string window.postMessage
+    (React's scheduler posts them through a setImmediate polyfill), each throw an error popup. It stays served, just
+    not auto-included."""
+    name, extension = os.path.splitext(os.path.basename(asset_path).lower())
+    if extension != '.js':
+        return False
+    compact = name.replace('-', '').replace('_', '').replace('.', '')
+    return compact in ('sw', 'serviceworker') or compact.endswith('serviceworker') or         name.endswith(('-sw', '_sw', '.sw'))
 
 
 def _register_extension_components(app, extension_name, files):
