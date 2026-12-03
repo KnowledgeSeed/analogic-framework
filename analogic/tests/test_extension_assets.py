@@ -9,6 +9,7 @@ from analogic.analogic import _build_extension_asset_registry
 from analogic.analogic import _get_extension_css_rewrite_asset_names
 from analogic.analogic import _register_extension_assets
 from analogic.analogic import _load_module
+from analogic.analogic import _is_service_worker_script
 
 
 class TestExtensionAssets(unittest.TestCase):
@@ -60,6 +61,25 @@ class TestExtensionAssets(unittest.TestCase):
         self.assertIn('seeder-studio.js', self.app.get_extension_js_asset_names())
         self.assertNotIn('analogic_seeder/static/assets/fonts/icomoon.ttf', self.app.get_extension_css_asset_names())
         self.assertNotIn('analogic_seeder/static/assets/fonts/icomoon.ttf', self.app.get_extension_js_asset_names())
+
+    def test_service_worker_scripts_are_served_but_not_auto_included(self):
+        # analogic_long_running_task registers its service_worker.js from its own endpoint; included in the page, its
+        # message handler threw on React's string postMessages, one error popup each (p2demo, 2026-12-03).
+        worker_path = self.js_path.parent / 'service_worker.js'
+        worker_path.write_text("self.addEventListener('message', ev => 'x' in ev.data);", encoding='utf-8')
+
+        _register_extension_assets(self.app, str(self.extension_dir))
+
+        self.assertIn('service_worker.js', self.app.extension_assets)
+        self.assertNotIn('service_worker.js', self.app.get_extension_js_asset_names())
+        self.assertIn('seeder-studio.js', self.app.get_extension_js_asset_names())
+
+    def test_service_worker_script_names(self):
+        for name in ('service_worker.js', 'service-worker.js', 'serviceWorker.js', 'sw.js', 'app-sw.js',
+                     'push.serviceworker.js'):
+            self.assertTrue(_is_service_worker_script('/x/' + name), name)
+        for name in ('seeder-studio.js', 'swiper.js', 'answer.js', 'service_worker.css', 'long-running-task-app-initialization.js'):
+            self.assertFalse(_is_service_worker_script('/x/' + name), name)
 
     def test_extension_css_asset_rewrites_relative_urls_to_extension_asset_urls(self):
         _register_extension_assets(self.app, str(self.extension_dir))

@@ -547,9 +547,23 @@ def _register_extension_assets(app, extension_dir):
         os.path.basename(asset_path)
         for asset_path in asset_paths
         if os.path.splitext(asset_path)[1].lower() in EXTENSION_AUTO_ASSET_EXTENSIONS
+        and not _is_service_worker_script(asset_path)
     ]
     css_rewrite_asset_names = _get_extension_css_rewrite_asset_names(extension_assets)
     app.register_extension_assets(extension_assets, auto_include_asset_names, css_rewrite_asset_names)
+
+
+def _is_service_worker_script(asset_path):
+    """A service worker script (service_worker.js, service-worker.js, sw.js, app-sw.js) runs only in the worker the
+    extension registers from its own endpoint. Included in a page, its self.addEventListener('message') listens to the
+    window instead, and a handler written for the worker's object messages throws on any string window.postMessage
+    (React's scheduler posts them through a setImmediate polyfill), each throw an error popup. It stays served, just
+    not auto-included."""
+    name, extension = os.path.splitext(os.path.basename(asset_path).lower())
+    if extension != '.js':
+        return False
+    compact = name.replace('-', '').replace('_', '').replace('.', '')
+    return compact in ('sw', 'serviceworker') or compact.endswith('serviceworker') or         name.endswith(('-sw', '_sw', '.sw'))
 
 
 def _register_extension_components(app, extension_name, files):
